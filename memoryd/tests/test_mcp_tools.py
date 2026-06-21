@@ -98,10 +98,21 @@ def test_util_safe_slug_is_unique_and_safe() -> None:
     # Format: YYYY-MM-DD-{sanitised}-{unix-ts}. Only [A-Za-z0-9_-] is allowed,
     # trailing underscores trimmed so the slug doesn't look like padding.
     import re
-    m = re.match(r"^(\d{4}-\d{2}-\d{2})-([A-Za-z0-9_-]+)-(\d+)$", s)
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})-([A-Za-z0-9_-]+)-(\d+)-([0-9a-f]+)$", s)
     assert m is not None, f"slug {s!r} doesn't match expected shape"
     assert "/" not in s
     assert "!" not in s
+
+
+def test_util_safe_slug_unique_for_same_title_same_second() -> None:
+    """Same title saved twice in the same second must yield distinct slugs.
+    A bare int(time.time()) suffix collides → index ON CONFLICT(slug) silently
+    overwrites the first memory (data loss)."""
+    import memoryd.mcp_tools.util as u
+    with patch.object(u.time, "time", lambda: 1_700_000_000.0):
+        a = u.safe_slug("Same Title")
+        b = u.safe_slug("Same Title")
+    assert a != b
 
 
 # ---------------------------------------------------------------------------

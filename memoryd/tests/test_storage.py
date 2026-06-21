@@ -49,6 +49,29 @@ def test_save_rejects_slug_with_double_dots(memory_root: Path, sample_session: S
         save_session(memory_root, bad)
 
 
+def test_save_memory_atomic_on_write_failure(memory_root: Path, sample_session: SessionMemory, monkeypatch):
+    """A crash mid-write must NOT corrupt the existing source-of-truth .md.
+    Atomic write = tmp + os.replace; if replace fails the original is intact
+    and no .tmp turd is left behind."""
+    path = save_session(memory_root, sample_session)
+    good = path.read_text(encoding="utf-8")
+
+    import memoryd.storage as storage_mod
+
+    def boom(*a, **k):
+        raise OSError("disk full during replace")
+
+    monkeypatch.setattr(storage_mod.os, "replace", boom)
+
+    updated = sample_session.model_copy(deep=True)
+    updated.body = "## 摘要\nCORRUPTED-NEW-CONTENT\n"
+    with pytest.raises(OSError):
+        save_session(memory_root, updated)
+
+    assert path.read_text(encoding="utf-8") == good  # original untouched
+    assert not any(p.name.endswith(".tmp") for p in path.parent.iterdir())
+
+
 from memoryd.index import open_index
 
 
