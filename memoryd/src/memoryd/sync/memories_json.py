@@ -694,7 +694,9 @@ def _local_entry_for(conn: sqlite3.Connection, entry: MemoryEntry) -> MemoryEntr
     fm: dict[str, Any] = {}
     if data_root is not None and body_rel:
         body_text, fm = _load_memory_body(data_root, body_rel, scope_h)
-    content = body_text.strip() if body_text else (d.get("title") or "")
+    # Same fallback chain as _row_to_memory_entry's `title` when no body loads.
+    _title = d.get("title") or fm.get("title") or d.get("slug") or ""
+    content = body_text.strip() if body_text else _title
     # Mirror _row_to_memory_entry's tag source (frontmatter) so the twin matches
     # the export side; otherwise a tags mismatch re-triggers a merge.
     tags: list[str] = []
