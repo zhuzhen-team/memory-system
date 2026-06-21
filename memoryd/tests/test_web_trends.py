@@ -12,6 +12,18 @@ from memoryd.profile.trends import increment_trigger
 from memoryd.web import create_app
 
 
+def _days_ago(n: int) -> str:
+    """A UTC ``YYYY-MM-DD`` string ``n`` days before today.
+
+    Trends queries use a rolling window relative to ``datetime.now``, so trigger
+    fixtures MUST be seeded relative to today. Hardcoded absolute dates rot once
+    the wall-clock advances past the window (test-brittleness regression).
+    """
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
+
+
 def _seed_full_index(tmp_path: Path, *, with_kg: bool = False) -> sqlite3.Connection:
     """Create an index.db with profile + memories + (optionally) entities tables."""
     db = tmp_path / "index.db"
@@ -59,9 +71,9 @@ def test_trends_page_renders_empty_db(tmp_path):
 def test_trends_page_renders_with_data(tmp_path):
     conn = _seed_full_index(tmp_path)
     # bump some triggers
-    increment_trigger(conn, "logo", "h1", day="2026-05-18", hits=5)
-    increment_trigger(conn, "wolin", "h1", day="2026-05-17", hits=3)
-    increment_trigger(conn, "logo", "h1", day="2026-05-15", hits=2)
+    increment_trigger(conn, "logo", "h1", day=_days_ago(2), hits=5)
+    increment_trigger(conn, "wolin", "h1", day=_days_ago(3), hits=3)
+    increment_trigger(conn, "logo", "h1", day=_days_ago(5), hits=2)
     # add a recall hot memory
     conn.execute(
         "INSERT INTO memories (slug, title, type, scope_hash, recall_count, "
@@ -72,6 +84,8 @@ def test_trends_page_renders_with_data(tmp_path):
     conn.commit()
     conn.close()
     client = TestClient(create_app(token="t", data_root=tmp_path))
+    # window=14 keeps the oldest fixture (_days_ago(5)) comfortably in range;
+    # don't drop this param or tighten the window below 6 days.
     r = client.get("/trends?token=t&window=14")
     assert r.status_code == 200
     assert "logo" in r.text
@@ -85,7 +99,7 @@ def test_trends_page_renders_with_data(tmp_path):
 
 def test_trends_window_param_changes_window(tmp_path):
     conn = _seed_full_index(tmp_path)
-    increment_trigger(conn, "x", "h1", day="2026-05-18", hits=4)
+    increment_trigger(conn, "x", "h1", day=_days_ago(2), hits=4)
     conn.close()
     client = TestClient(create_app(token="t", data_root=tmp_path))
     r = client.get("/trends?token=t&window=30")
@@ -96,8 +110,8 @@ def test_trends_window_param_changes_window(tmp_path):
 
 def test_api_trends_triggers_returns_data(tmp_path):
     conn = _seed_full_index(tmp_path)
-    increment_trigger(conn, "wolin", "h1", day="2026-05-18", hits=3)
-    increment_trigger(conn, "memoryd", "h1", day="2026-05-18", hits=2)
+    increment_trigger(conn, "wolin", "h1", day=_days_ago(2), hits=3)
+    increment_trigger(conn, "memoryd", "h1", day=_days_ago(2), hits=2)
     conn.close()
     client = TestClient(create_app(token="t", data_root=tmp_path))
     r = client.get("/api/trends/triggers?token=t&window=30")
@@ -157,8 +171,8 @@ def test_trends_renders_active_entities_when_kg_present(tmp_path):
 def test_trends_bars_use_max_for_scale(tmp_path):
     """Test that the rendered HTML at least includes a bar-fill style width."""
     conn = _seed_full_index(tmp_path)
-    increment_trigger(conn, "biggest", "h1", day="2026-05-18", hits=10)
-    increment_trigger(conn, "smallest", "h1", day="2026-05-18", hits=1)
+    increment_trigger(conn, "biggest", "h1", day=_days_ago(2), hits=10)
+    increment_trigger(conn, "smallest", "h1", day=_days_ago(2), hits=1)
     conn.close()
     client = TestClient(create_app(token="t", data_root=tmp_path))
     r = client.get("/trends?token=t&window=30")

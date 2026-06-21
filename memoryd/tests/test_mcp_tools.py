@@ -13,7 +13,7 @@ Conftest already provides a ``memory_root`` (tmp_path-backed) fixture.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -60,7 +60,7 @@ def _make_memory(
             scope_hash=scope,
             triggers=list(triggers),
             source="test",
-            created_at=created_at or datetime(2026, 5, 18, 12, 0),
+            created_at=created_at or datetime.now(timezone.utc) - timedelta(days=1),
             ttl_days=None if type_ != "session" else 7,
         ),
         body=body,

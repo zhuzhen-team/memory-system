@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Cross-platform Claude Code SessionEnd hook for memoryd.
 
-Reads CLAUDE_CODE_TRANSCRIPT_PATH (or first argv) and invokes
-`memoryd capture --client claude-code --transcript <path>`.
+Reads the SessionEnd JSON payload from stdin and pipes it to
+``memoryd capture`` (which parses transcript_path/session_id/cwd out of the
+payload and writes a session memory). This mirrors session-end.sh.
+
+NOTE: ``memoryd capture`` takes the payload on **stdin** and only accepts
+``--source``; it has no ``--client`` / ``--transcript`` flags (passing them
+makes argparse exit 2 and capture nothing).
 """
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
@@ -32,24 +36,14 @@ def _fork_sync_export(memoryd_bin: str) -> None:
 
 
 def main() -> int:
-    path = os.environ.get("CLAUDE_CODE_TRANSCRIPT_PATH") or (
-        sys.argv[1] if len(sys.argv) > 1 else ""
-    )
-    if not path:
-        return 0  # nothing to capture
+    payload = sys.stdin.read()
     memoryd_bin = shutil.which("memoryd") or "memoryd"
-    cmd = [
-        memoryd_bin,
-        "capture",
-        "--client",
-        "claude-code",
-        "--transcript",
-        path,
-    ]
-    try:
-        subprocess.run(cmd, check=False, timeout=30)
-    except Exception:
-        pass
+    if payload.strip():
+        cmd = [memoryd_bin, "capture", "--source", "claude-code"]
+        try:
+            subprocess.run(cmd, input=payload, text=True, check=False, timeout=30)
+        except Exception:
+            pass
     # After capture completes, opportunistically fork a sync export. The --auto
     # flag means memoryd itself decides whether to run based on config.
     _fork_sync_export(memoryd_bin)

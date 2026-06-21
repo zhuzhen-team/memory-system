@@ -67,6 +67,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "e2e: end-to-end tests that shell out to the real memoryd CLI (run with `pytest -m e2e`)",
+    "slow: slow tests (e.g. real model downloads); skipped by default, run with `pytest --run-slow`",
 ]
 
 [build-system]
