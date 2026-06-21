@@ -115,6 +115,56 @@ def test_util_safe_slug_unique_for_same_title_same_second() -> None:
     assert a != b
 
 
+def _mark_sensitive(memory_root: Path, scope_hash: str = SCOPE) -> None:
+    from memoryd.index import open_index
+    idx = open_index(memory_root / "index.db")
+    try:
+        idx.register_sensitive_scope(scope_hash, "/tmp/secret")
+    finally:
+        idx.close()
+
+
+@pytest.mark.asyncio
+async def test_mem_get_gates_sensitive_scope_without_grant(memory_root: Path) -> None:
+    """mem_get on a sensitive scope WITHOUT a valid grant must fail closed —
+    NOT return the decrypted body. (The new memoryd-mcp server skipped the
+    governance gate that the legacy server + CLI enforce.)"""
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    out = await memory_tools.get("secret-note")
+    assert out["ok"] is False
+    assert out["error"]["code"] == "authorization_required"
+    assert "TOP SECRET" not in str(out)
+
+
+@pytest.mark.asyncio
+async def test_mem_get_allows_sensitive_scope_with_grant(memory_root: Path) -> None:
+    """A valid grant must let the owner read their own sensitive memory."""
+    from memoryd.governance.grants import write_grant
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    write_grant(SCOPE, "/tmp/secret", "session")
+    out = await memory_tools.get("secret-note")
+    assert out["ok"] is True
+    assert "TOP SECRET" in out["body"]
+
+
+@pytest.mark.asyncio
+async def test_mem_delete_gates_sensitive_scope_without_grant(memory_root: Path) -> None:
+    """Deleting a sensitive memory without a grant must be refused, and the
+    memory must survive."""
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    out = await memory_tools.delete("secret-note")
+    assert out["ok"] is False
+    assert out["error"]["code"] == "authorization_required"
+    # still present in the index
+    write_grant_then = __import__("memoryd.governance.grants", fromlist=["write_grant"]).write_grant
+    write_grant_then(SCOPE, "/tmp/secret", "session")
+    got = await memory_tools.get("secret-note")
+    assert got["ok"] is True
+
+
 # ---------------------------------------------------------------------------
 # memory tools
 # ---------------------------------------------------------------------------
