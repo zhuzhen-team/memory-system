@@ -286,11 +286,17 @@ await mem_suggest_topic_key(content="React → Solid 的切换决策")
 
 ## 通用响应约定
 
-所有工具返回 `dict[str, Any]`，遇到 sensitive scope 没 grant 时统一抛 `AuthorizationRequired`
-（MCP 错误 code），调用方应：
+所有工具返回 `dict[str, Any]`。遇到 sensitive scope 没 grant 时,读/改工具
+**不抛异常**(MCP 工具一律返回信封),而是返回失败信封:
 
-1. 跳过该工具，降级响应
-2. 或调 `mem_request_sensitive_read`（旧 server 提供，规划合入新 server）
+```json
+{ "ok": false, "error": { "code": "authorization_required", "message": "..." } }
+```
+
+调用方应:
+
+1. 跳过该工具,降级响应
+2. 或先 `memoryd grant <scope_path> --duration once|session|task` 取得授权后重试
 
 ## 工具列表内省
 
@@ -312,4 +318,7 @@ print(await list_tool_names(mcp))
 - **admin 工具默认隐藏**。普通 agent 不应该直接 merge projects 或读 stats
 - **mem_judge / mem_compare 不自动 apply**。LLM 评分仅作 evidence，actions 由调用方决定
 - **mem_capture_passive 跳过 DURA**。给可信源（mirror、importer）用，**不给 agent 用**
-- **sensitive scope 上所有读工具自动 gate**。不需要工具本身写授权逻辑
+- **sensitive scope 上读/改工具自动 gate**。`mem_get/update/delete`(按记忆所在 scope)
+  与 `mem_search/context/timeline`(按 resolved scope)在无有效 grant 时返回
+  `authorization_required`,不需要工具本身写授权逻辑。已知残留:`scope="global"`
+  的跨 scope 聚合暂不逐行过滤。
