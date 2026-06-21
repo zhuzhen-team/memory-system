@@ -85,6 +85,24 @@ def test_memories_about_entity_empty_when_no_mentions(store):
     assert memories_about_entity(store, "entity:person:nope") == []
 
 
+def test_memories_about_entity_type_filter_fails_closed_on_error(store):
+    """If the type-filter query errors, return no results — NOT the unfiltered
+    slug list. Fail-closed beats fail-open with results that ignore the filter.
+    """
+    ent = store.upsert_entity("abble", "person")
+    _add_memory(store.conn, "m1")
+    store.add_relation(
+        subject_id="memory:m1", subject_kind="memory",
+        predicate="mentions", object_id=ent.id, object_kind="entity",
+        source_memory_id="m1", confidence=0.9,
+    )
+    # Force the type-filter query to raise (memories table gone).
+    store.conn.execute("DROP TABLE memories")
+    store.conn.commit()
+    out = memories_about_entity(store, ent.id, types=["decision"])
+    assert out == []
+
+
 # ---- n_hop_subgraph -----------------------------------------------------
 
 

@@ -1,7 +1,8 @@
 """Tests for memoryd.embeddings — factory + OpenAI provider (mocked).
 
 The ONNX provider downloads ~1 GB on first run, so its end-to-end test is
-gated behind ``-m slow`` (skipped by default).
+marked ``@pytest.mark.slow`` and skipped by default; run it with ``pytest
+--run-slow``.
 """
 from __future__ import annotations
 

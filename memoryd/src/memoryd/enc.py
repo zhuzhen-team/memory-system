@@ -17,6 +17,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 SERVICE: Final = "memoryd-scope-key"
 
+# Magic prefix marking the v2 on-disk blob (random per-file salt embedded).
+# Absent in v1 blobs (which start with a raw random nonce), so its presence is
+# a safe discriminator (collision probability ~2^-64).
+_ENC_MAGIC: Final = b"MDENCv2\x00"
+
 
 class EncError(Exception):
     """Raised when encryption / decryption / key access fails."""
@@ -30,26 +35,19 @@ def _keyring():
     return keyring
 
 
-def get_or_create_scope_key(scope_hash: str) -> bytes:
-    """Return 32-byte AES key for scope_hash.
+def _resolve_key_source() -> tuple[str, int]:
+    """Return ``(key_source, kdf_iters)`` from config; default random/600000.
 
-    Mode is decided by config.toml [sensitive] key_source:
-    - "random" (default, Plan 4): per-scope 32B random key in OS keyring
-    - "passphrase" (Plan 6 opt-in): PBKDF2-HMAC-SHA256 derive from master passphrase
+    Loud warning (not a silent downgrade) on config-load failure: silently
+    downgrading passphrase->random would encrypt with a different key than the
+    existing ciphertexts.
     """
-    _check_backend_available()
     try:
         from .config import load_config
         cfg = load_config()
         key_source = cfg.sensitive.key_source if hasattr(cfg, "sensitive") else "random"
         kdf_iters = cfg.sensitive.kdf_iters if hasattr(cfg, "sensitive") else 600000
     except Exception as exc:  # noqa: BLE001 - config layer can throw anything
-        # Silent fallback used to be a footgun: if a user had set
-        # `[sensitive] key_source = "passphrase"` and the config later
-        # failed to load (bad TOML, missing file, partial state), we'd
-        # silently downgrade to a fresh random keychain key — encrypting new
-        # writes with a different key than the existing ciphertexts. Log
-        # loudly so the user notices in `~/.local/share/memoryd/logs/`.
         import logging
         logging.getLogger("memoryd.enc").warning(
             "enc: config load failed (%s) — falling back to key_source=random "
@@ -57,14 +55,31 @@ def get_or_create_scope_key(scope_hash: str) -> bytes:
             "different key than existing encrypted memories!",
             exc,
         )
-        key_source = "random"
-        kdf_iters = 600000
+        key_source, kdf_iters = "random", 600000
+    return key_source, kdf_iters
+
+
+def get_or_create_scope_key(scope_hash: str) -> bytes:
+    """Return 32-byte AES key for scope_hash.
+
+    Mode is decided by config.toml [sensitive] key_source:
+    - "random" (default, Plan 4): per-scope 32B random key in OS keyring
+    - "passphrase" (Plan 6 opt-in): PBKDF2-HMAC-SHA256 derive from master passphrase
+
+    In passphrase mode this uses the legacy scope_hash salt — it is the decrypt
+    path for v1 (pre-random-salt) blobs. New writes go through ``encrypt_bytes``
+    which generates a random per-file salt.
+    """
+    _check_backend_available()
+    key_source, kdf_iters = _resolve_key_source()
     if key_source == "passphrase":
         return _get_passphrase_scope_key(scope_hash, kdf_iters)
     return _get_random_scope_key(scope_hash)
 
 
-def _get_passphrase_scope_key(scope_hash: str, iters: int) -> bytes:
+def _get_passphrase_scope_key(
+    scope_hash: str, iters: int, *, salt: bytes | None = None
+) -> bytes:
     from . import passphrase as pp
     p = pp.get()
     if not p:
@@ -74,7 +89,9 @@ def _get_passphrase_scope_key(scope_hash: str, iters: int) -> bytes:
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
         length=32,
-        salt=scope_hash.encode("utf-8"),
+        # salt=None → legacy scope_hash salt (deterministic; decrypts v1 blobs).
+        # A random per-file salt is supplied by encrypt/decrypt for v2 blobs.
+        salt=salt if salt is not None else scope_hash.encode("utf-8"),
         iterations=iters,
     )
     return kdf.derive(p)
@@ -103,19 +120,37 @@ def delete_scope_key(scope_hash: str) -> None:
 
 
 def encrypt_bytes(scope_hash: str, plaintext: bytes) -> bytes:
-    key = get_or_create_scope_key(scope_hash)
-    aes = AESGCM(key)
+    _check_backend_available()
+    key_source, kdf_iters = _resolve_key_source()
     nonce = secrets.token_bytes(12)
-    ct = aes.encrypt(nonce, plaintext, scope_hash.encode())
+    if key_source == "passphrase":
+        # v2: random per-file salt embedded in the blob — no longer the public,
+        # low-entropy scope_hash. Format: base64(MAGIC || salt[16] || nonce[12] || ct).
+        salt = secrets.token_bytes(16)
+        key = _get_passphrase_scope_key(scope_hash, kdf_iters, salt=salt)
+        ct = AESGCM(key).encrypt(nonce, plaintext, scope_hash.encode())
+        return base64.b64encode(_ENC_MAGIC + salt + nonce + ct)
+    # random mode: v1 format unchanged — base64(nonce[12] || ct).
+    key = _get_random_scope_key(scope_hash)
+    ct = AESGCM(key).encrypt(nonce, plaintext, scope_hash.encode())
     return base64.b64encode(nonce + ct)
 
 
 def decrypt_bytes(scope_hash: str, blob: bytes) -> bytes:
-    key = get_or_create_scope_key(scope_hash)
+    _check_backend_available()
     raw = base64.b64decode(blob)
-    nonce, ct = raw[:12], raw[12:]
-    aes = AESGCM(key)
-    return aes.decrypt(nonce, ct, scope_hash.encode())
+    if raw[: len(_ENC_MAGIC)] == _ENC_MAGIC:
+        # v2: random salt embedded.
+        body = raw[len(_ENC_MAGIC):]
+        salt, nonce, ct = body[:16], body[16:28], body[28:]
+        _, kdf_iters = _resolve_key_source()
+        key = _get_passphrase_scope_key(scope_hash, kdf_iters, salt=salt)
+    else:
+        # v1 (legacy): get_or_create_scope_key picks the right legacy key —
+        # random keyring key, or passphrase derived with the scope_hash salt.
+        nonce, ct = raw[:12], raw[12:]
+        key = get_or_create_scope_key(scope_hash)
+    return AESGCM(key).decrypt(nonce, ct, scope_hash.encode())
 
 
 def _check_backend_available() -> None:

@@ -36,6 +36,19 @@ def test_set_nested_key_preserves_other_keys(tmp_path: Path, monkeypatch):
     assert cfg["llm"]["model"] == "claude-haiku-4-5"
 
 
+def test_set_two_level_nested_key_round_trips(tmp_path: Path, monkeypatch):
+    """A 2-level nested key (notify.smtp.*) must serialize to a valid
+    [notify.smtp] sub-table. The old writer emitted invalid inline
+    `smtp = {"host": ...}` (JSON), which bricked every later load_config()."""
+    monkeypatch.setenv("MEMORYD_CONFIG_HOME", str(tmp_path))
+    set_config_key("notify.smtp.host", "mail.example.com")
+    set_config_key("notify.smtp.port", 587)
+    # Must NOT raise (the bug makes tomllib.loads choke on invalid TOML).
+    cfg = load_config()
+    assert cfg.notify.smtp.host == "mail.example.com"
+    assert cfg.notify.smtp.port == 587
+
+
 def test_show_config_is_dict(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("MEMORYD_CONFIG_HOME", str(tmp_path))
     out = show_config()

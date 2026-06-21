@@ -638,6 +638,18 @@ def _upsert_imported(
     )
 
 
+def _data_root_from_conn(conn: sqlite3.Connection) -> Path | None:
+    """Recover the data root (parent of index.db) from the connection, so the
+    local twin can load a memory's real body without threading data_root in."""
+    try:
+        for _id, name, file in conn.execute("PRAGMA database_list"):
+            if name == "main" and file:
+                return Path(file).parent
+    except Exception:
+        return None
+    return None
+
+
 def _local_entry_for(conn: sqlite3.Connection, entry: MemoryEntry) -> MemoryEntry | None:
     """Return a MemoryEntry built from the local index for the same id."""
     if not _table_exists(conn, "memories"):
@@ -670,10 +682,35 @@ def _local_entry_for(conn: sqlite3.Connection, entry: MemoryEntry) -> MemoryEntr
                 )
         return None
     d = _row_to_dict(row, cols)
+    # Load the REAL body + hash it the same way the export side does
+    # (_row_to_memory_entry). The old code used title-only content + a
+    # `fingerprint` column as the hash, so a local twin never matched the
+    # exported entry — identical memories diffed as conflicts and merges
+    # dropped the body.
+    data_root = _data_root_from_conn(conn)
+    body_rel = d.get("body_path") or ""
+    scope_h = d.get("scope_hash") or ""
+    body_text = ""
+    fm: dict[str, Any] = {}
+    if data_root is not None and body_rel:
+        body_text, fm = _load_memory_body(data_root, body_rel, scope_h)
+    # Same fallback chain as _row_to_memory_entry's `title` when no body loads.
+    _title = d.get("title") or fm.get("title") or d.get("slug") or ""
+    content = body_text.strip() if body_text else _title
+    # Mirror _row_to_memory_entry's tag source (frontmatter) so the twin matches
+    # the export side; otherwise a tags mismatch re-triggers a merge.
+    tags: list[str] = []
+    if isinstance(fm.get("tags"), list):
+        tags = [str(t) for t in fm["tags"]]
+    elif isinstance(d.get("tags"), str) and d.get("tags"):
+        try:
+            tags = list(json.loads(d["tags"]))
+        except Exception:
+            tags = []
     return MemoryEntry(
-        content=d.get("title") or "",
-        content_hash=str(d.get("fingerprint") or ""),
-        tags=[],
+        content=content,
+        content_hash=_sha256_hex(content),
+        tags=tags,
         created_at=_epoch(d.get("created_at")),
         updated_at=_epoch(d.get("updated_at") or d.get("created_at")),
         memory_type=str(d.get("type") or "note"),

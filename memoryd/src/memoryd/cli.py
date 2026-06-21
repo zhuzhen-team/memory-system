@@ -114,15 +114,21 @@ def capture_session(
     sh = scope_hash(scope_root)
 
     transcript_text = _read_transcript_text(transcript_path)
-    if transcript_text is None:
+    content = payload.get("content")
+    if transcript_text is not None:
+        summary = _summarize_naively(transcript_text)
+        body = f"## 摘要（朴素截断，v1.0-α）\n\n{summary}\n"
+    elif isinstance(content, str) and content.strip():
+        # Clients (e.g. OpenClaw agent_end) that pre-summarize and POST the text
+        # directly via `content` instead of writing a transcript file. Without
+        # this branch the summary is silently dropped.
+        body = content if content.endswith("\n") else content + "\n"
+    else:
         body = (
             f"## 无 transcript（transcript unavailable）\n\n"
             f"transcript_path: `{transcript_path}`\n"
             f"session_id: `{session_id}`\n"
         )
-    else:
-        summary = _summarize_naively(transcript_text)
-        body = f"## 摘要（朴素截断，v1.0-α）\n\n{summary}\n"
 
     slug = f"{now:%Y-%m-%d}-{session_id}"
     title = f"{now:%Y-%m-%d} 会话 {session_id[:8]}"

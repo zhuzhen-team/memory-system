@@ -53,7 +53,10 @@ def memories_about_entity(
     try:
         out = store.conn.execute(sql, [*slugs, *type_list]).fetchall()
     except Exception:
-        return slugs
+        # Fail closed: we were asked to filter by type but couldn't. Returning
+        # the unfiltered slugs would silently violate the caller's filter, so
+        # return nothing rather than wrong data.
+        return []
     return [r["slug"] for r in out]
 
 

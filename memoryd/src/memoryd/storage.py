@@ -11,11 +11,32 @@ sync with disk. Index opens lazily and is closed per call.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
 from .index import open_index
 from .schema import SessionMemory
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically (tmp in same dir + os.replace).
+
+    The markdown/.enc file is the single source of truth; a plain ``write_*``
+    truncates-then-writes, so a crash mid-write corrupts it. os.replace is
+    atomic on the same filesystem. The tmp is cleaned up on any failure.
+    """
+    tmp = path.parent / (path.name + ".tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    _atomic_write_bytes(path, text.encode("utf-8"))
 
 
 _TYPE_TO_DIR = {
@@ -65,10 +86,10 @@ def save_memory(root: Path, mem: SessionMemory) -> Path:
             plaintext = mem.to_markdown().encode("utf-8")
             blob = encrypt_bytes(mem.frontmatter.scope_hash, plaintext)
             path = target_dir / f"{mem.frontmatter.slug}.md.enc"
-            path.write_bytes(blob)
+            _atomic_write_bytes(path, blob)
         else:
             path = target_dir / f"{mem.frontmatter.slug}.md"
-            path.write_text(mem.to_markdown(), encoding="utf-8")
+            _atomic_write_text(path, mem.to_markdown())
 
         # Update SQLite index. body_path is relative to data root for portability.
         body_rel = str(path.relative_to(root))

@@ -13,7 +13,7 @@ Conftest already provides a ``memory_root`` (tmp_path-backed) fixture.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -60,7 +60,7 @@ def _make_memory(
             scope_hash=scope,
             triggers=list(triggers),
             source="test",
-            created_at=created_at or datetime(2026, 5, 18, 12, 0),
+            created_at=created_at or datetime.now(timezone.utc) - timedelta(days=1),
             ttl_days=None if type_ != "session" else 7,
         ),
         body=body,
@@ -98,10 +98,71 @@ def test_util_safe_slug_is_unique_and_safe() -> None:
     # Format: YYYY-MM-DD-{sanitised}-{unix-ts}. Only [A-Za-z0-9_-] is allowed,
     # trailing underscores trimmed so the slug doesn't look like padding.
     import re
-    m = re.match(r"^(\d{4}-\d{2}-\d{2})-([A-Za-z0-9_-]+)-(\d+)$", s)
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})-([A-Za-z0-9_-]+)-(\d+)-([0-9a-f]+)$", s)
     assert m is not None, f"slug {s!r} doesn't match expected shape"
     assert "/" not in s
     assert "!" not in s
+
+
+def test_util_safe_slug_unique_for_same_title_same_second() -> None:
+    """Same title saved twice in the same second must yield distinct slugs.
+    A bare int(time.time()) suffix collides → index ON CONFLICT(slug) silently
+    overwrites the first memory (data loss)."""
+    import memoryd.mcp_tools.util as u
+    with patch.object(u.time, "time", lambda: 1_700_000_000.0):
+        a = u.safe_slug("Same Title")
+        b = u.safe_slug("Same Title")
+    assert a != b
+
+
+def _mark_sensitive(memory_root: Path, scope_hash: str = SCOPE) -> None:
+    from memoryd.index import open_index
+    idx = open_index(memory_root / "index.db")
+    try:
+        idx.register_sensitive_scope(scope_hash, "/tmp/secret")
+    finally:
+        idx.close()
+
+
+@pytest.mark.asyncio
+async def test_mem_get_gates_sensitive_scope_without_grant(memory_root: Path) -> None:
+    """mem_get on a sensitive scope WITHOUT a valid grant must fail closed —
+    NOT return the decrypted body. (The new memoryd-mcp server skipped the
+    governance gate that the legacy server + CLI enforce.)"""
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    out = await memory_tools.get("secret-note")
+    assert out["ok"] is False
+    assert out["error"]["code"] == "authorization_required"
+    assert "TOP SECRET" not in str(out)
+
+
+@pytest.mark.asyncio
+async def test_mem_get_allows_sensitive_scope_with_grant(memory_root: Path) -> None:
+    """A valid grant must let the owner read their own sensitive memory."""
+    from memoryd.governance.grants import write_grant
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    write_grant(SCOPE, "/tmp/secret", "session")
+    out = await memory_tools.get("secret-note")
+    assert out["ok"] is True
+    assert "TOP SECRET" in out["body"]
+
+
+@pytest.mark.asyncio
+async def test_mem_delete_gates_sensitive_scope_without_grant(memory_root: Path) -> None:
+    """Deleting a sensitive memory without a grant must be refused, and the
+    memory must survive."""
+    _mark_sensitive(memory_root)
+    _make_memory(memory_root, "secret-note", type_="decision", body="TOP SECRET\n")
+    out = await memory_tools.delete("secret-note")
+    assert out["ok"] is False
+    assert out["error"]["code"] == "authorization_required"
+    # still present in the index
+    write_grant_then = __import__("memoryd.governance.grants", fromlist=["write_grant"]).write_grant
+    write_grant_then(SCOPE, "/tmp/secret", "session")
+    got = await memory_tools.get("secret-note")
+    assert got["ok"] is True
 
 
 # ---------------------------------------------------------------------------

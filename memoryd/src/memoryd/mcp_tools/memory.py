@@ -77,6 +77,22 @@ async def save(
 # --- mem_update --------------------------------------------------------------
 
 
+def _authz_or_fail(scope_hash: str, tool: str) -> dict[str, Any] | None:
+    """Enforce the sensitive-scope authorization gate.
+
+    Returns a ``util.fail`` envelope to short-circuit the caller when a
+    sensitive scope lacks a valid grant, else ``None``. No-op for non-sensitive
+    scopes. The legacy server + CLI already gate; the memoryd-mcp tools did not.
+    """
+    from ..governance.gate import AuthorizationRequired, check_or_raise
+
+    try:
+        check_or_raise(scope_hash, tool, memory_root=util.data_root())
+        return None
+    except AuthorizationRequired as e:
+        return util.fail(str(e), code="authorization_required")
+
+
 async def update(
     memory_id: str,
     *,
@@ -103,6 +119,9 @@ async def update(
         conn.close()
     if row is None:
         return util.fail(f"memory not found: {memory_id}", code="not_found")
+    denied = _authz_or_fail(row["scope_hash"], "mem_update")
+    if denied:
+        return denied
     path = root / row["body_path"]
     if not path.exists():
         return util.fail(f"memory body missing on disk: {memory_id}", code="not_found")
@@ -144,10 +163,13 @@ async def delete(memory_id: str) -> dict[str, Any]:
     conn = util.open_db()
     try:
         row = conn.execute(
-            "SELECT body_path FROM memories WHERE slug = ?", (memory_id,)
+            "SELECT body_path, scope_hash FROM memories WHERE slug = ?", (memory_id,)
         ).fetchone()
         if row is None:
             return util.fail(f"memory not found: {memory_id}", code="not_found")
+        denied = _authz_or_fail(row["scope_hash"], "mem_delete")
+        if denied:
+            return denied
         body_path = row["body_path"]
         conn.execute("DELETE FROM memories WHERE slug = ?", (memory_id,))
         conn.commit()
@@ -180,6 +202,9 @@ async def get(memory_id: str) -> dict[str, Any]:
     if row is None:
         return util.fail(f"memory not found: {memory_id}", code="not_found")
     row_dict = dict(row)
+    denied = _authz_or_fail(row_dict["scope_hash"], "mem_get")
+    if denied:
+        return denied
     path = root / row_dict["body_path"]
     body = ""
     frontmatter: dict[str, Any] = {}
@@ -219,6 +244,9 @@ async def search(
         sh = util.derive_scope(scope)
     except ValueError as e:
         return util.fail(str(e), code="invalid_argument")
+    denied = _authz_or_fail(sh, "mem_search")
+    if denied:
+        return denied
 
     try:
         from ..search.hybrid import hybrid_search
@@ -295,6 +323,9 @@ async def context(memory_id: str, neighbors: int = 3) -> dict[str, Any]:
         if anchor is None:
             return util.fail(f"memory not found: {memory_id}", code="not_found")
         sh = anchor["scope_hash"]
+        denied = _authz_or_fail(sh, "mem_context")
+        if denied:
+            return denied
         created = anchor["created_at"]
         before = conn.execute(
             "SELECT slug, type, title, created_at FROM memories "
@@ -361,6 +392,9 @@ async def timeline(
         sh = util.derive_scope(scope)
     except ValueError as e:
         return util.fail(str(e), code="invalid_argument")
+    denied = _authz_or_fail(sh, "mem_timeline")
+    if denied:
+        return denied
     window = _parse_window(since)
     cutoff = (datetime.now(timezone.utc) - window).isoformat()
     type_list = list(types or [])

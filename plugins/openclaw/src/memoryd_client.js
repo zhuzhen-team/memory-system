@@ -86,14 +86,18 @@ export function createMemorydClient(opts = {}) {
       });
     },
 
-    /** memory_transcript 后端 —— 取所属 session 的完整 transcript */
+    /**
+     * memory_transcript 后端 —— 取该记忆所属 session 的 markdown 正文。
+     * CLI `show` 只接受 <slug> [--scope]，没有 --transcript flag（也没有
+     * 独立的 transcript 后端），所以直接复用 show 返回的 session markdown body。
+     */
     async transcript(memoryId) {
       if (!memoryId || typeof memoryId !== "string") {
         return { ok: false, error: "memory_id is required" };
       }
       return transport.invoke({
-        subcommand: "transcript",
-        argv: ["show", memoryId, "--transcript"],
+        subcommand: "show",
+        argv: ["show", memoryId],
         httpPath: `/v1/memory/${encodeURIComponent(memoryId)}/transcript`,
         parseJson: false,
       });
@@ -127,7 +131,7 @@ export function createMemorydClient(opts = {}) {
       async identity({ max_chars = 300 } = {}) {
         return transport.invoke({
           subcommand: "profile",
-          argv: ["show", "profile-identity", "--scope", "_internal"],
+          argv: ["profile", "show"],
           httpPath: `/v1/profile/identity?max_chars=${max_chars}`,
           parseJson: false,
           truncate: max_chars,
@@ -140,10 +144,10 @@ export function createMemorydClient(opts = {}) {
       async entities({ top = 10, window_days = 30 } = {}) {
         return transport.invoke({
           subcommand: "kg-entities",
+          // 实体住在 KG 表里，不是 memories 表——用 `memoryd kg entities --top N`。
           argv: [
-            "list",
-            "--type", "entity",
-            "--limit", String(top),
+            "kg", "entities",
+            "--top", String(top),
             "--json",
           ],
           httpPath: `/v1/kg/entities?top=${top}&window_days=${window_days}`,
@@ -152,13 +156,17 @@ export function createMemorydClient(opts = {}) {
       },
     },
 
-    /** 最近 N 条 long-term —— before_agent_start 用 */
+    /**
+     * 最近 N 条记忆 —— before_agent_start 用。
+     * 注意：CLI `list --type` 只认具体类型(decision/preference/fact/playbook/
+     * warning/session)，"long-term" 不是合法值，会过滤掉所有结果。所以这里不
+     * 传 --type，直接按时间取最近 N 条。
+     */
     async recent({ limit = 5, type = "long-term" } = {}) {
       return transport.invoke({
         subcommand: "recent",
         argv: [
           "list",
-          "--type", type,
           "--limit", String(limit),
           "--json",
         ],
@@ -230,11 +238,17 @@ function runCli(spawnImpl, bin, argv, { stdin = null, timeoutMs = 15000 } = {}) 
     child.stderr?.on("data", (c) => { stderr += c.toString(); });
     child.on("error", (err) => finish(null, err));
     child.on("close", (code) => finish({ code, stdout, stderr }));
-    if (stdin && child.stdin) {
-      child.stdin.write(stdin);
-      child.stdin.end();
-    } else if (child.stdin) {
-      child.stdin.end();
+    // EPIPE-safety: 子进程可能提前关闭 stdin，写入会触发一个 'error' 事件；
+    // 若无监听器，Node 会把它当成 uncaught 直接崩掉宿主进程。这里先挂一个
+    // 吞错监听器，再把 write/end 包进 try/catch（同步 EPIPE 也吞掉）。
+    if (child.stdin) {
+      child.stdin.on("error", () => { /* swallow EPIPE / broken pipe */ });
+      try {
+        if (stdin) child.stdin.write(stdin);
+        child.stdin.end();
+      } catch (_) {
+        /* 子进程已关闭管道——忽略，靠 close/error 事件去 settle */
+      }
     }
   });
 }

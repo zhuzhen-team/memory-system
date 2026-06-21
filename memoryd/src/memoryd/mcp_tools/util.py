@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -98,16 +99,18 @@ def now_utc() -> datetime:
 def safe_slug(title: str, *, prefix_date: bool = True, max_title: int = 40) -> str:
     """Generate a filesystem-safe slug for a memory file.
 
-    Format: ``YYYY-MM-DD-{sanitized-title}-{unix-ts}``. The unix-ts suffix
-    keeps slugs unique even if the same title is captured multiple times
-    within a single day.
+    Format: ``YYYY-MM-DD-{sanitized-title}-{unix-ts}-{rand}``. A bare unix-ts
+    (seconds) collides when the same title is captured twice within one second,
+    and the index's ``ON CONFLICT(slug)`` then silently overwrites the first
+    memory. The short random token makes collisions effectively impossible.
     """
     cleaned = _SAFE_SLUG_RE.sub("_", title or "untitled")[:max_title].strip("_") or "untitled"
     ts = int(time.time())
+    rand = secrets.token_hex(4)
     if prefix_date:
         d = now_utc().strftime("%Y-%m-%d")
-        return f"{d}-{cleaned}-{ts}"
-    return f"{cleaned}-{ts}"
+        return f"{d}-{cleaned}-{ts}-{rand}"
+    return f"{cleaned}-{ts}-{rand}"
 
 
 def ok(**payload: Any) -> dict[str, Any]:

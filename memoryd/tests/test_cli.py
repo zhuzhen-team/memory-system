@@ -65,6 +65,28 @@ def test_capture_handles_missing_transcript(memory_root: Path, tmp_path: Path):
     assert "transcript unavailable" in md_text.lower() or "无 transcript" in md_text
 
 
+def test_capture_uses_content_when_no_transcript(memory_root: Path, tmp_path: Path):
+    """A client (e.g. OpenClaw agent_end) that POSTs a pre-summarized `content`
+    with no transcript_path must have that content saved as the body — not
+    silently dropped for a 'transcript unavailable' stub."""
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    payload = {
+        "session_id": "oc-1",
+        "transcript_path": "",
+        "cwd": str(cwd),
+        "content": "OPENCLAW_SUMMARY_TEXT lorem ipsum",
+    }
+    capture_session(payload, memory_root=memory_root, now=datetime(2026, 5, 9, 16, 0), source="openclaw")
+
+    sh = scope_hash(resolve_scope_root(cwd))
+    files = list_sessions(memory_root, scope_hash=sh)
+    assert len(files) == 1
+    md_text = files[0].read_text(encoding="utf-8")
+    assert "OPENCLAW_SUMMARY_TEXT" in md_text
+    assert "transcript unavailable" not in md_text.lower()
+
+
 def test_main_reads_payload_from_stdin(memory_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """`memoryd capture` reads JSON payload from stdin and writes a session."""
     transcript = tmp_path / "transcript.jsonl"

@@ -176,6 +176,21 @@ def test_import_new_memories_into_empty_db(populated_root: Path, tmp_path: Path)
     assert row[0] == 2
 
 
+def test_reimport_same_bundle_is_noop(populated_root: Path, tmp_path: Path) -> None:
+    """Re-importing a bundle exported from the same data root must be a no-op:
+    each memory's local twin must hash identically. (Bug: the local twin used
+    title-only content + a fingerprint hash, so identical memories diffed as
+    conflicts and three-way merges dropped the real body.)"""
+    out = tmp_path / "round.json"
+    conn = _open_conn(populated_root)
+    export_to_memories_json(out, conn=conn, data_root=populated_root)
+    res = import_from_memories_json(out, conn=conn, device_id="same-device")
+    assert res["imported"] == 0
+    assert res["merged"] == 0
+    assert res["conflicts_resolved"] == 0
+    assert res["skipped"] == 2
+
+
 def test_import_dry_run_writes_nothing(populated_root: Path, tmp_path: Path) -> None:
     out = tmp_path / "dry.json"
     conn = _open_conn(populated_root)
