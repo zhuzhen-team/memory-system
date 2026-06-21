@@ -114,7 +114,7 @@ from memoryd.mcp_server import build_server, list_tool_names
 async def test_mcp_tool_count():
     mcp = build_server(include_admin=False)
     names = await list_tool_names(mcp)
-    assert len(names) == 13
+    assert len(names) == 16
     assert "mem_save" in names
 ```
 

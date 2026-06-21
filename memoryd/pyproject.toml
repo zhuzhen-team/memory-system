@@ -20,7 +20,7 @@ dependencies = [
     "typer>=0.14.0",
     "rich>=13.7.0",
     # 向量层（Milvus Lite 嵌入式 + bge-m3 ONNX 默认）
-    "pymilvus>=2.5.0,!=2.6.10",
+    "pymilvus>=2.5.0,!=2.6.10,<4",
     "milvus-lite>=2.5.0 ; sys_platform != 'win32'",
     "onnxruntime>=1.17",
     "tokenizers>=0.15",
@@ -28,8 +28,9 @@ dependencies = [
     "numpy>=1.26",
     # 云端 embedding / LLM 备选
     "openai>=1.0",
-    # MCP 装饰器风格（19 工具走 fastmcp 更省）
-    "fastmcp>=0.0.5",
+    # MCP 装饰器风格（fastmcp 走装饰器更省）。代码用 3.x API,钉上界防 fresh
+    # install 解析到不兼容的 0.x/1.x。
+    "fastmcp>=3.0,<4",
     # 知识图谱（jieba 中文兜底 + networkx N-hop BFS）
     "jieba>=0.42.1",
     "networkx>=3.0",
