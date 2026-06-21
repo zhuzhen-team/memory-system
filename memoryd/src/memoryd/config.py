@@ -197,19 +197,35 @@ def show_config() -> Config:
 
 
 def _render_toml(data: dict[str, Any]) -> str:
-    """Hand-rolled minimal TOML writer (stdlib has no writer)."""
+    """Hand-rolled minimal TOML writer (stdlib has no writer).
+
+    Recurses into nested dicts as dotted sub-tables (``[a.b]``) so multi-level
+    keys like ``notify.smtp.host`` serialize to valid TOML. The old writer
+    ``json.dumps``-ed nested dicts inline (``smtp = {"host": ...}``), which is
+    invalid TOML and bricked every later ``load_config()``.
+    """
     lines: list[str] = []
-    # Top-level scalars first (none in our schema)
-    for k, v in data.items():
-        if isinstance(v, dict):
-            continue
-        lines.append(f"{k} = {json.dumps(v)}")
-    for section, body in data.items():
-        if not isinstance(body, dict):
-            continue
-        lines.append(f"\n[{section}]")
+
+    def _emit_table(prefix: str, body: dict[str, Any]) -> None:
+        # TOML requires a table's own key/value pairs to precede its
+        # sub-table headers, so emit scalars first, then nested tables.
         for k, v in body.items():
+            if not isinstance(v, dict):
+                lines.append(f"{k} = {json.dumps(v)}")
+        for k, v in body.items():
+            if isinstance(v, dict):
+                header = f"{prefix}.{k}" if prefix else k
+                lines.append(f"\n[{header}]")
+                _emit_table(header, v)
+
+    # Top-level scalars first (none in our schema today), then tables.
+    for k, v in data.items():
+        if not isinstance(v, dict):
             lines.append(f"{k} = {json.dumps(v)}")
+    for section, body in data.items():
+        if isinstance(body, dict):
+            lines.append(f"\n[{section}]")
+            _emit_table(section, body)
     return "\n".join(lines) + "\n"
 
 

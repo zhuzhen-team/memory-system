@@ -190,3 +190,20 @@ def test_restore_rejects_sibling_prefix_traversal(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="path-traversal"):
         restore(src=bad, data_root=dst)
     assert not (tmp_path / "dst2" / "escaped.txt").exists()
+
+
+def test_restore_rejects_symlink_member(tmp_path: Path) -> None:
+    """A symlink member is an escape vector even when its own name stays inside
+    root: the linkname can point anywhere (e.g. /etc/passwd), and a later member
+    written 'through' it lands outside root. A data bundle has no symlinks, so
+    reject them outright. Name-only validation does not catch this."""
+    bad = tmp_path / "evil.tar.gz"
+    with tarfile.open(bad, "w:gz") as tar:
+        info = tarfile.TarInfo(name="scopes/evil")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "/etc/passwd"
+        tar.addfile(info)
+    dst = tmp_path / "dst"
+    with pytest.raises(ValueError, match="link"):
+        restore(src=bad, data_root=dst, force=True)
+    assert not (dst / "scopes" / "evil").exists()

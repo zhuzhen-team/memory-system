@@ -95,6 +95,20 @@ def test_parse_candidates_filters_below_threshold():
     assert "low" not in titles  # U=0.5 < 0.6
 
 
+def test_parse_candidates_skips_items_missing_required_fields():
+    """A dura-valid item missing type/title/body must be skipped. Otherwise the
+    insert loop (c["type"]/c["title"]/c["body"]) raises KeyError and
+    analyze_session — documented 'never raises' — dies on the whole batch."""
+    raw = json.dumps([
+        {"dura": {"D": 0.9, "U": 0.9, "R": 0.9, "A": 0.9}},  # valid dura, no fields
+        {"type": "fact", "title": "ok", "body": "b",
+         "dura": {"D": 0.9, "U": 0.9, "R": 0.9, "A": 0.9}},
+    ])
+    out = parse_candidates(raw)
+    assert len(out) == 1
+    assert out[0]["title"] == "ok"
+
+
 def test_analyze_session_writes_promotion(memory_root: Path):
     """High DURA (avg >= 0.85) auto-promotes to status='approved'.
 

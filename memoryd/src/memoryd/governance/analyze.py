@@ -80,6 +80,12 @@ def parse_candidates(raw: str) -> list[dict]:
             continue
         if not all(isinstance(dura[k], (int, float)) and dura[k] >= 0.6 for k in ("D", "U", "R", "A")):
             continue
+        # Required string fields for a well-formed promotion candidate. Without
+        # this, a dura-valid but field-less item reaches the insert loop
+        # (c["type"]/c["title"]/c["body"]) and raises KeyError, killing the
+        # whole batch in a function documented to "never raise".
+        if not all(isinstance(item.get(f), str) and item[f].strip() for f in ("type", "title", "body")):
+            continue
         out.append(item)
     return out
 

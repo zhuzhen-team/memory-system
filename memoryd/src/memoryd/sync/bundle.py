@@ -195,6 +195,14 @@ def restore(
         root_resolved = root.resolve()
         members = tar.getmembers()
         for m in members:
+            # Reject sym/hard links outright: a link member's name can stay
+            # inside root while its linkname points anywhere (e.g. /etc/passwd),
+            # and a later member written through it escapes root. A data bundle
+            # is plain files — it never contains links.
+            if m.issym() or m.islnk():
+                raise ValueError(
+                    f"refusing link member in bundle: {m.name!r} -> {m.linkname!r}"
+                )
             target = (root / m.name).resolve()
             try:
                 target.relative_to(root_resolved)
