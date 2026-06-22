@@ -79,6 +79,10 @@ class VectorConfig:
     # path, and the default embedder (onnx-bge-m3) downloads ~1GB on first use.
     auto_index: bool = False
     provider: str = "onnx-bge-m3"   # passed to embeddings.get_embedder
+    # Hard cap on how long inline indexing may block a save. A misconfigured /
+    # network-backed embedder that hangs cannot stall the source-of-truth write
+    # beyond this; indexing continues in the background past the cap.
+    index_timeout_sec: float = 60.0
 
 
 class Config(dict):
@@ -185,6 +189,7 @@ def _load_vector(data: dict[str, Any]) -> VectorConfig:
     return VectorConfig(
         auto_index=bool(raw.get("auto_index", False)),
         provider=str(raw.get("provider", "onnx-bge-m3")),
+        index_timeout_sec=float(raw.get("index_timeout_sec", 60.0)),
     )
 
 
