@@ -392,6 +392,9 @@ class VectorStore:
         coll = _collection_name(scope_hash)
         if not self._client.has_collection(coll):
             return 0
+        # A collection created by another client instance is 'released' here;
+        # query/get require it loaded first (Milvus error code 101).
+        self._load(coll)
         escaped = _escape_filter_value(memory_id)
         rows = self._client.query(
             collection_name=coll,

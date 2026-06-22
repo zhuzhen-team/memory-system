@@ -102,12 +102,105 @@ def save_memory(root: Path, mem: SessionMemory) -> Path:
             idx.conn.commit()
     finally:
         idx.close()
+    # Best-effort: refresh the vector shadow index (no-op unless enabled).
+    _maybe_index_vectors(mem)
     return path
 
 
 def save_session(root: Path, session: SessionMemory) -> Path:
     """Plan 1 entry; now routes through save_memory."""
     return save_memory(root, session)
+
+
+def _vector_cfg():
+    """Return the ``[vector]`` config (or None), swallowing any config error."""
+    try:
+        from .config import load_config
+        vcfg = getattr(load_config(), "vector", None)
+        if vcfg and getattr(vcfg, "auto_index", False):
+            return vcfg
+    except Exception:
+        pass
+    return None
+
+
+def _maybe_index_vectors(mem: SessionMemory) -> None:
+    """Best-effort: (re)populate the Milvus vector shadow index for ``mem`` when
+    ``[vector] auto_index`` is enabled.
+
+    NEVER raises and NEVER blocks the source-of-truth write — the markdown file
+    is canonical; the vector index is a derived shadow. Disabled by default so
+    the write path doesn't construct the (heavy, ~1GB) default embedder.
+    """
+    vcfg = _vector_cfg()
+    if vcfg is None:
+        return
+    try:
+        from .chunking import chunk_markdown
+        from .embeddings import get_embedder
+        from .search.vector import VectorStore, _db_path
+
+        chunks = chunk_markdown(mem.body, source=mem.frontmatter.slug)
+        if not chunks:
+            return
+        scope = mem.frontmatter.scope_hash
+        slug = mem.frontmatter.slug
+        store = VectorStore(_db_path(), get_embedder(getattr(vcfg, "provider", "onnx-bge-m3")))
+        try:
+            # Replace semantics: clear any stale chunks (handles updates) then
+            # upsert the current ones.
+            try:
+                store.delete_memory(scope, slug)
+            except Exception:
+                pass
+            store.upsert_chunks(
+                scope,
+                slug,
+                [
+                    {
+                        "text": c.content,
+                        "chunk_idx": i,
+                        "metadata": {
+                            "heading": c.heading,
+                            "start_line": c.start_line,
+                            "end_line": c.end_line,
+                            "source": c.source,
+                        },
+                    }
+                    for i, c in enumerate(chunks)
+                ],
+            )
+        finally:
+            store.close()
+    except Exception:
+        import logging
+        logging.getLogger("memoryd.storage").debug(
+            "vector auto-index skipped for %s", mem.frontmatter.slug, exc_info=True
+        )
+
+
+def maybe_delete_vectors(scope_hash: str, slug: str) -> None:
+    """Best-effort removal of a memory's chunks from the vector shadow index.
+
+    No-op unless ``[vector] auto_index`` is on. Never raises.
+    """
+    vcfg = _vector_cfg()
+    if vcfg is None:
+        return
+    try:
+        from .embeddings import get_embedder
+        from .search.vector import VectorStore, _db_path
+
+        store = VectorStore(_db_path(), get_embedder(getattr(vcfg, "provider", "onnx-bge-m3")))
+        try:
+            store.delete_memory(scope_hash, slug)
+        finally:
+            store.close()
+    except Exception:
+        import logging
+        logging.getLogger("memoryd.storage").debug(
+            "vector delete skipped for %s", slug, exc_info=True
+        )
 
 
 def _find_index_db(path: Path, max_parents: int = 4) -> Path | None:
