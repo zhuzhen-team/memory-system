@@ -181,6 +181,12 @@ async def delete(memory_id: str) -> dict[str, Any]:
             p.unlink()
         except OSError:
             pass
+    # Best-effort: keep the vector shadow index in sync (no-op unless enabled).
+    try:
+        from ..storage import maybe_delete_vectors
+        maybe_delete_vectors(row["scope_hash"], memory_id)
+    except Exception:
+        pass
     return util.ok(memory_id=memory_id, deleted=True)
 
 

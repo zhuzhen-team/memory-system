@@ -73,6 +73,14 @@ class SensitiveConfig:
     kdf_iters: int = 600000
 
 
+@dataclass
+class VectorConfig:
+    # Off by default: enabling makes save_memory build embeddings on the write
+    # path, and the default embedder (onnx-bge-m3) downloads ~1GB on first use.
+    auto_index: bool = False
+    provider: str = "onnx-bge-m3"   # passed to embeddings.get_embedder
+
+
 class Config(dict):
     """`dict` subclass that also exposes typed dataclass attributes.
 
@@ -85,6 +93,7 @@ class Config(dict):
     notify: NotifyConfig
     sync: SyncConfig
     sensitive: SensitiveConfig
+    vector: VectorConfig
 
     def __init__(
         self,
@@ -92,12 +101,14 @@ class Config(dict):
         notify: NotifyConfig,
         sync: SyncConfig,
         sensitive: SensitiveConfig,
+        vector: VectorConfig | None = None,
     ) -> None:
         super().__init__(data)
         # Use object.__setattr__ to avoid odd dict.__setitem__ aliasing.
         object.__setattr__(self, "notify", notify)
         object.__setattr__(self, "sync", sync)
         object.__setattr__(self, "sensitive", sensitive)
+        object.__setattr__(self, "vector", vector or VectorConfig())
 
 
 def get_config_path() -> Path:
@@ -168,6 +179,15 @@ def _load_sensitive(data: dict[str, Any]) -> SensitiveConfig:
     )
 
 
+def _load_vector(data: dict[str, Any]) -> VectorConfig:
+    """Parse `[vector]` section into VectorConfig."""
+    raw = data.get("vector") or {}
+    return VectorConfig(
+        auto_index=bool(raw.get("auto_index", False)),
+        provider=str(raw.get("provider", "onnx-bge-m3")),
+    )
+
+
 def load_config() -> Config:
     # deepcopy, not dict(): a shallow copy shares the nested "llm"/"sync"/...
     # dicts with process-global DEFAULT_CONFIG, so any in-place edit on a
@@ -178,7 +198,7 @@ def load_config() -> Config:
     p = _config_path()
     if not p.exists():
         data = copy.deepcopy(DEFAULT_CONFIG)
-        return Config(data, _load_notify({}), _load_sync({}), _load_sensitive({}))
+        return Config(data, _load_notify({}), _load_sync({}), _load_sensitive({}), _load_vector({}))
     parsed = tomllib.loads(p.read_text(encoding="utf-8"))
     # NOTE: this guards the shared global only. Sections present in `parsed`
     # but absent from DEFAULT_CONFIG still alias `parsed` — harmless, since
@@ -189,6 +209,7 @@ def load_config() -> Config:
         _load_notify(parsed),
         _load_sync(parsed),
         _load_sensitive(parsed),
+        _load_vector(parsed),
     )
 
 

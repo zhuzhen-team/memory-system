@@ -49,6 +49,21 @@ def test_set_two_level_nested_key_round_trips(tmp_path: Path, monkeypatch):
     assert cfg.notify.smtp.port == 587
 
 
+def test_load_vector_config_from_toml(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text("[vector]\nauto_index = true\nprovider = \"openai\"\n")
+    monkeypatch.setattr("memoryd.config._config_path", lambda: cfg_file)
+    cfg = load_config()
+    assert cfg.vector.auto_index is True
+    assert cfg.vector.provider == "openai"
+
+
+def test_vector_config_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEMORYD_CONFIG_HOME", str(tmp_path))
+    cfg = load_config()
+    assert cfg.vector.auto_index is False  # safe default: no write-path embedding
+
+
 def test_show_config_is_dict(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("MEMORYD_CONFIG_HOME", str(tmp_path))
     out = show_config()
