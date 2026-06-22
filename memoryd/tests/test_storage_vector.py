@@ -108,6 +108,31 @@ def test_save_succeeds_when_vector_index_fails(memory_root: Path, monkeypatch) -
     assert path.exists()
 
 
+def test_save_does_not_hang_on_blocking_embedder(memory_root: Path, monkeypatch) -> None:
+    """A hanging embedder must not stall the save beyond index_timeout_sec — the
+    markdown is already written; indexing continues (or dies) in the background."""
+    import time
+    import types
+
+    monkeypatch.setenv("MEMORYD_DATA_ROOT", str(memory_root))
+    cfg = types.SimpleNamespace(
+        vector=types.SimpleNamespace(auto_index=True, provider="fake", index_timeout_sec=0.3)
+    )
+    monkeypatch.setattr("memoryd.config.load_config", lambda: cfg)
+
+    class _Blocking(_FakeEmbedder):
+        async def embed_batch(self, texts):
+            time.sleep(5)  # simulate a hanging network-backed embedder
+            return await super().embed_batch(texts)
+
+    monkeypatch.setattr("memoryd.embeddings.get_embedder", lambda *a, **k: _Blocking())
+    t0 = time.monotonic()
+    path = save_session(memory_root, _mem(slug="block-1"))
+    elapsed = time.monotonic() - t0
+    assert path.exists()           # canonical write succeeded
+    assert elapsed < 3.0           # bounded by the 0.3s cap, not the 5s sleep
+
+
 def test_delete_removes_vectors_when_enabled(memory_root: Path, monkeypatch) -> None:
     import asyncio
     from memoryd.mcp_tools import memory as memory_tools

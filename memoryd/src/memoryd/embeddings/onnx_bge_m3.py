@@ -165,12 +165,24 @@ class OnnxBgeM3Embedder:
         feed = {"input_ids": input_ids, "attention_mask": attention_mask}
         outputs = self._session.run(None, feed)
 
-        if self._has_dense_vecs:
-            idx = self._output_names.index("dense_vecs")
-            embeddings = outputs[idx]
-        else:
-            idx = self._output_names.index("last_hidden_state")
-            embeddings = outputs[idx][:, 0, :]
+        # Select the embedding output robustly across bge-m3 ONNX export
+        # variants (output names differ: dense_vecs / sentence_embedding /
+        # last_hidden_state / unnamed). Hardcoding one name raised
+        # "'last_hidden_state' is not in list" on exports that use another.
+        names = self._output_names
+        emb = None
+        for cand in ("dense_vecs", "sentence_embedding"):
+            if cand in names:
+                emb = outputs[names.index(cand)]
+                break
+        if emb is None and "last_hidden_state" in names:
+            emb = outputs[names.index("last_hidden_state")]
+        if emb is None:
+            emb = outputs[0]
+        embeddings = np.asarray(emb)
+        # Token-level output (batch, seq, hidden) → CLS-pool to (batch, hidden).
+        if embeddings.ndim == 3:
+            embeddings = embeddings[:, 0, :]
 
         norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
         normalized = embeddings / np.where(norms == 0, 1.0, norms)

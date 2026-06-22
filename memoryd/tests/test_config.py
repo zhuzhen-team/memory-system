@@ -51,11 +51,12 @@ def test_set_two_level_nested_key_round_trips(tmp_path: Path, monkeypatch):
 
 def test_load_vector_config_from_toml(tmp_path, monkeypatch):
     cfg_file = tmp_path / "config.toml"
-    cfg_file.write_text("[vector]\nauto_index = true\nprovider = \"openai\"\n")
+    cfg_file.write_text("[vector]\nauto_index = true\nprovider = \"openai\"\nindex_timeout_sec = 5\n")
     monkeypatch.setattr("memoryd.config._config_path", lambda: cfg_file)
     cfg = load_config()
     assert cfg.vector.auto_index is True
     assert cfg.vector.provider == "openai"
+    assert cfg.vector.index_timeout_sec == 5.0
 
 
 def test_vector_config_defaults_off(tmp_path, monkeypatch):

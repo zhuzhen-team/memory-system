@@ -25,6 +25,10 @@ dependencies = [
     "onnxruntime>=1.17",
     "tokenizers>=0.15",
     "huggingface-hub>=0.20",
+    # huggingface_hub downloads go through httpx; behind a SOCKS proxy (common
+    # on dev machines) httpx needs socksio or it raises ImportError mid-download,
+    # silently breaking embedding-model fetches.
+    "socksio>=1.0",
     "numpy>=1.26",
     # 云端 embedding / LLM 备选
     "openai>=1.0",

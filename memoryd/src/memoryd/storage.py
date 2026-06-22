@@ -124,17 +124,10 @@ def _vector_cfg():
     return None
 
 
-def _maybe_index_vectors(mem: SessionMemory) -> None:
-    """Best-effort: (re)populate the Milvus vector shadow index for ``mem`` when
-    ``[vector] auto_index`` is enabled.
-
-    NEVER raises and NEVER blocks the source-of-truth write — the markdown file
-    is canonical; the vector index is a derived shadow. Disabled by default so
-    the write path doesn't construct the (heavy, ~1GB) default embedder.
-    """
-    vcfg = _vector_cfg()
-    if vcfg is None:
-        return
+def _index_vectors_blocking(mem: SessionMemory, vcfg) -> None:
+    """Chunk → embed → upsert. Runs in a daemon thread (see
+    :func:`_maybe_index_vectors`) so a hanging embedder cannot stall the save.
+    Never raises."""
     try:
         from .chunking import chunk_markdown
         from .embeddings import get_embedder
@@ -176,6 +169,35 @@ def _maybe_index_vectors(mem: SessionMemory) -> None:
         import logging
         logging.getLogger("memoryd.storage").debug(
             "vector auto-index skipped for %s", mem.frontmatter.slug, exc_info=True
+        )
+
+
+def _maybe_index_vectors(mem: SessionMemory) -> None:
+    """Best-effort: (re)populate the Milvus vector shadow index for ``mem`` when
+    ``[vector] auto_index`` is enabled.
+
+    NEVER raises and NEVER blocks the source-of-truth write beyond
+    ``[vector] index_timeout_sec``: the chunk→embed→upsert runs in a daemon
+    thread, and the save proceeds once it finishes OR the cap elapses (a hung
+    network embedder then keeps indexing in the background). Disabled by default
+    so the write path doesn't construct the (heavy, ~1GB) default embedder.
+    """
+    vcfg = _vector_cfg()
+    if vcfg is None:
+        return
+    import threading
+
+    t = threading.Thread(
+        target=_index_vectors_blocking, args=(mem, vcfg), daemon=True
+    )
+    t.start()
+    timeout = float(getattr(vcfg, "index_timeout_sec", 60.0) or 60.0)
+    t.join(timeout)
+    if t.is_alive():
+        import logging
+        logging.getLogger("memoryd.storage").warning(
+            "vector auto-index exceeded %.0fs for %s; save continues, indexing "
+            "in background", timeout, mem.frontmatter.slug,
         )
 
 
