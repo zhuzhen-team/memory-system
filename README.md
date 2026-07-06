@@ -1,6 +1,6 @@
 # memory-system
 
-> 📚 文档：**https://EthanQC.github.io/memory-system/**
+> 📚 文档：**https://zhuzhen-team.github.io/memory-system/**
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
